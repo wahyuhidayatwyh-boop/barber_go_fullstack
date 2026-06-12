@@ -24,8 +24,7 @@ class _BookingServiceScreenState extends State<BookingServiceScreen> {
   }
 
   Future<void> _fetchServices() async {
-    // Gunakan IP laptop Anda yang baru
-    const String apiUrl = 'http://192.168.11.192/api/home-data';
+    const String apiUrl = 'https://barbergoid.vercel.app/api/home-data';
     try {
       final response = await http.get(Uri.parse(apiUrl));
       if (response.statusCode == 200) {
@@ -39,6 +38,18 @@ class _BookingServiceScreenState extends State<BookingServiceScreen> {
       debugPrint("Error ambil layanan: $e");
       setState(() => _isLoading = false);
     }
+  }
+
+  String _fixImageUrl(String? url, String fallbackName) {
+    if (url == null || url.isEmpty || url == 'null') {
+      return 'https://ui-avatars.com/api/?name=${Uri.encodeComponent(fallbackName)}&background=D4AF37&color=000&size=150';
+    }
+    
+    String fixedUrl = url;
+    if (fixedUrl.contains('i.ibb.co')) {
+      fixedUrl = 'https://wsrv.nl/?url=${fixedUrl.replaceFirst('https://', '')}';
+    }
+    return fixedUrl;
   }
 
   @override
@@ -106,7 +117,7 @@ class _BookingServiceScreenState extends State<BookingServiceScreen> {
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(10),
                                   child: Image.network(
-                                    service['image_url'] ?? '',
+                                    _fixImageUrl(service['image_url']?.toString(), service['name'] ?? 'Layanan'),
                                     width: 70, height: 70, fit: BoxFit.cover,
                                     errorBuilder: (context, error, stackTrace) => Container(
                                       width: 70, height: 70, color: Colors.grey[200],

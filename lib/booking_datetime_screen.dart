@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // Tambahkan ini
+import 'package:shared_preferences/shared_preferences.dart'; 
 import 'booking_success_screen.dart';
+import 'notification_service.dart';
 
 class BookingDatetimeScreen extends StatefulWidget {
   final String selectedService;
@@ -43,16 +44,25 @@ class _BookingDatetimeScreenState extends State<BookingDatetimeScreen> {
   Future<void> _fetchOccupiedSlots() async {
     setState(() => _isLoadingSlots = true);
     final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDate);
-    final url = 'http://192.168.11.192/api/occupied-slots?date=$dateStr&barber=${widget.selectedBarber}';
+    final url = 'https://barbergoid.vercel.app/api/occupied-slots?date=$dateStr&barber=${widget.selectedBarber}';
 
     try {
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200) {
-        setState(() {
-          _occupiedSlots = List<String>.from(jsonDecode(response.body));
-          _selectedTime = null;
-          _isLoadingSlots = false;
-        });
+      final response = await http.get(
+        Uri.parse(url),
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      ).timeout(const Duration(seconds: 10));
+      
+      if (response.headers['content-type']?.contains('application/json') ?? false) {
+        if (response.statusCode == 200) {
+          setState(() {
+            _occupiedSlots = List<String>.from(jsonDecode(response.body));
+            _selectedTime = null;
+            _isLoadingSlots = false;
+          });
+        }
       }
     } catch (e) {
       debugPrint("Error Fetch Slots: $e");
@@ -78,49 +88,120 @@ class _BookingDatetimeScreenState extends State<BookingDatetimeScreen> {
     }
 
     // --- BAGIAN PERBAIKAN HARGA ---
-    // Membersihkan format "Rp 30.000" menjadi angka 30000 agar database tidak error
     final String cleanPriceStr = widget.price.replaceAll('Rp ', '').replaceAll('.', '').trim();
     final int cleanPrice = int.tryParse(cleanPriceStr) ?? 0;
-    // ------------------------------
 
-    const url = 'http://192.168.11.192/api/bookings';
+    // Syarat 1 & 2: URL Persis /api/bookings tanpa slash di akhir
+    const url = 'https://barbergoid.vercel.app/api/bookings';
     
     final Map<String, dynamic> bookingPayload = {
       "service_name": widget.selectedService,
       "barber_name": widget.selectedBarber,
       "booking_date": DateFormat('yyyy-MM-dd').format(_selectedDate),
       "booking_time": _selectedTime,
-      "user_id": userId, // GUNAKAN ID ASLI DARI LOGIN
-      "total_price": cleanPrice, // TAMBAHKAN HARGA KE PAYLOAD
+      "user_id": userId,
+      "total_price": cleanPrice,
     };
 
     try {
       final response = await http.post(
         Uri.parse(url),
-        headers: {"Content-Type": "application/json"},
+        // Syarat 3: Header lengkap untuk API Laravel
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        // Syarat 4: jsonEncode data booking
         body: jsonEncode(bookingPayload),
       ).timeout(const Duration(seconds: 15));
 
       setState(() => _isSubmitting = false);
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
+      if (response.headers['content-type']?.contains('application/json') ?? false) {
         final responseData = jsonDecode(response.body);
-        if (!mounted) return;
         
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => BookingSuccessScreen(
-              bookingData: responseData['data'] ?? bookingPayload,
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          if (!mounted) return;
+
+          // NOTIFIKASI LANGSUNG SETELAH BERHASIL BOOKING
+          NotificationService.showNotification(
+            id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+            title: 'Booking Berhasil!',
+            body: 'Yeay! Booking ${widget.selectedService} dengan ${widget.selectedBarber} berhasil dikonfirmasi.',
+          );
+
+          // JADWALKAN NOTIFIKASI 1 JAM, 30 MENIT, DAN 15 MENIT SEBELUM CUKUR
+          try {
+            if (_selectedTime != null) {
+              final timeParts = _selectedTime!.split(':');
+              final bookingDateTime = DateTime(
+                _selectedDate.year,
+                _selectedDate.month,
+                _selectedDate.day,
+                int.parse(timeParts[0]),
+                int.parse(timeParts[1]),
+              );
+              
+              final int baseId = bookingDateTime.millisecondsSinceEpoch ~/ 1000;
+
+              // 1 Jam Sebelum
+              final notifyTime1Hour = bookingDateTime.subtract(const Duration(hours: 1));
+              if (notifyTime1Hour.isAfter(DateTime.now())) {
+                NotificationService.scheduleNotification(
+                  id: baseId + 1,
+                  title: 'Pengingat Cukur (1 Jam Lagi)',
+                  body: 'Siap-siap! Jadwal cukur kamu dengan ${widget.selectedBarber} akan dimulai dalam 1 jam.',
+                  scheduledDate: notifyTime1Hour,
+                );
+              }
+
+              // 30 Menit Sebelum
+              final notifyTime30Min = bookingDateTime.subtract(const Duration(minutes: 30));
+              if (notifyTime30Min.isAfter(DateTime.now())) {
+                NotificationService.scheduleNotification(
+                  id: baseId + 2,
+                  title: 'Pengingat Cukur (30 Menit Lagi)',
+                  body: 'Segera meluncur! Jadwal cukur kamu tinggal 30 menit lagi.',
+                  scheduledDate: notifyTime30Min,
+                );
+              }
+
+              // 15 Menit Sebelum
+              final notifyTime15Min = bookingDateTime.subtract(const Duration(minutes: 15));
+              if (notifyTime15Min.isAfter(DateTime.now())) {
+                NotificationService.scheduleNotification(
+                  id: baseId + 3,
+                  title: 'Pengingat Cukur (15 Menit Lagi)',
+                  body: 'Halo! Jadwal cukur kamu untuk ${widget.selectedService} akan dimulai dalam 15 menit. Jangan telat ya!',
+                  scheduledDate: notifyTime15Min,
+                );
+              }
+            }
+          } catch (e) {
+            debugPrint('Gagal menjadwalkan notifikasi: $e');
+          }
+
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (context) => BookingSuccessScreen(
+                bookingData: responseData['data'] ?? bookingPayload,
+              ),
             ),
-          ),
-        );
+          );
+        } else {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Error: ${responseData['message'] ?? response.statusCode}")),
+          );
+        }
       } else {
         if (!mounted) return;
-        final errorData = jsonDecode(response.body);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Error: ${errorData['message'] ?? response.statusCode}")),
+          const SnackBar(content: Text("Server mengirim respon tidak valid (Bukan JSON).")),
         );
+        debugPrint("Error Response: ${response.body}");
       }
     } catch (e) {
       setState(() => _isSubmitting = false);

@@ -23,55 +23,57 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
 
-  // --- FUNGSI DAFTAR KE BACKEND LARAVEL ---
   Future<void> _handleRegister() async {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isLoading = true);
 
-    // URL sesuai IP Laptop Anda yang baru
-    const String apiUrl = 'http://192.168.11.192/api/register';
+    const String apiUrl = 'https://barbergoid.vercel.app/api/register';
 
     try {
       final response = await http.post(
         Uri.parse(apiUrl),
         headers: {
-          'Content-Type': 'application/json',
           'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
         },
         body: jsonEncode({
           'name': _nameController.text,
           'email': _emailController.text,
           'phone': _phoneController.text,
           'password': _passwordController.text,
+          'password_confirmation': _confirmPasswordController.text,
         }),
       ).timeout(const Duration(seconds: 15));
 
-      final data = jsonDecode(response.body);
+      if (response.headers['content-type']?.contains('application/json') ?? false) {
+        final data = jsonDecode(response.body);
 
-      if (response.statusCode == 201 || response.statusCode == 200) {
-        // SUKSES
-        await NotificationService.showNotification(
-          id: 2,
-          title: 'Registrasi Berhasil',
-          body: 'Halo ${_nameController.text}, akun Anda siap digunakan!',
-        );
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Registrasi Berhasil! Silakan Login'), 
-              backgroundColor: Colors.green
-            ),
+        if (response.statusCode == 201 || response.statusCode == 200) {
+          await NotificationService.showNotification(
+            id: 2,
+            title: 'Registrasi Berhasil',
+            body: 'Halo ${_nameController.text}, akun Anda siap digunakan!',
           );
-          Navigator.pop(context); // Kembali ke halaman Login
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Registrasi Berhasil! Silakan Login'), 
+                backgroundColor: Colors.green
+              ),
+            );
+            Navigator.pop(context);
+          }
+        } else {
+          _showError(data['message'] ?? 'Gagal mendaftar. Periksa kembali data Anda.');
         }
       } else {
-        // GAGAL: Tampilkan pesan error dari Laravel
-        _showError(data['message'] ?? 'Gagal mendaftar. Periksa kembali data Anda.');
+        _showError('Gagal terhubung ke API. Server mengirim respon non-JSON.');
       }
     } catch (e) {
-      _showError('Koneksi Gagal. Pastikan server aktif di IP: 192.168.11.192');
+      _showError('Koneksi Gagal. Pastikan internet aktif.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -85,20 +87,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color onSurface = Theme.of(context).colorScheme.onSurface;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF121212),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: Icon(Icons.arrow_back, color: onSurface),
           onPressed: () => Navigator.pop(context),
         ),
       ),
       extendBodyBehindAppBar: true,
       body: Stack(
         children: [
-          // Background Header
           Container(
             height: MediaQuery.of(context).size.height * 0.35,
             decoration: const BoxDecoration(
@@ -112,7 +116,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.black.withOpacity(0.3), const Color(0xFF121212)],
+                  colors: [Colors.black.withOpacity(0.3), Theme.of(context).scaffoldBackgroundColor],
                 ),
               ),
             ),
@@ -124,11 +128,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
               child: Column(
                 children: [
                   const SizedBox(height: 10),
-                  Icon(Icons.content_cut, color: goldColor, size: 48),
-                  const Text(
-                    'CUKURMEN',
+                  Image.asset(
+                    isDark ? 'assets/images/logoterang.png' : 'assets/images/logogelap.png',
+                    height: 80,
+                  ),
+                  Text(
+                    'BarberGo',
                     style: TextStyle(
-                      color: Colors.white, 
+                      color: onSurface, 
                       fontSize: 22, 
                       fontWeight: FontWeight.bold, 
                       letterSpacing: 4
@@ -139,17 +146,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   Container(
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1E1E1E),
+                      color: Theme.of(context).colorScheme.surface,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white10),
+                      border: Border.all(color: onSurface.withOpacity(0.1)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.05),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        )
+                      ],
                     ),
                     child: Form(
                       key: _formKey,
                       child: Column(
                         children: [
-                          const Text(
+                          Text(
                             'DAFTAR AKUN',
-                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: onSurface),
                           ),
                           const SizedBox(height: 25),
                           
@@ -157,6 +171,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             controller: _nameController, 
                             label: 'Nama Lengkap', 
                             icon: Icons.person_outline,
+                            onSurface: onSurface,
                             validator: (v) => v!.isEmpty ? 'Nama wajib diisi' : null,
                           ),
                           const SizedBox(height: 16),
@@ -165,6 +180,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             controller: _emailController, 
                             label: 'Email', 
                             icon: Icons.email_outlined,
+                            onSurface: onSurface,
                             validator: (v) => !v!.contains('@') ? 'Email tidak valid' : null,
                           ),
                           const SizedBox(height: 16),
@@ -173,6 +189,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             controller: _phoneController, 
                             label: 'Nomor HP', 
                             icon: Icons.phone_android_outlined,
+                            onSurface: onSurface,
                             validator: (v) => v!.length < 10 ? 'Nomor HP tidak valid' : null,
                           ),
                           const SizedBox(height: 16),
@@ -181,6 +198,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             controller: _passwordController, 
                             label: 'Password', 
                             icon: Icons.lock_outline, 
+                            onSurface: onSurface,
                             isPassword: true,
                             obscureText: _obscurePassword,
                             toggleIcon: () => setState(() => _obscurePassword = !_obscurePassword),
@@ -192,6 +210,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             controller: _confirmPasswordController, 
                             label: 'Konfirmasi Password', 
                             icon: Icons.lock_reset, 
+                            onSurface: onSurface,
                             isPassword: true,
                             obscureText: _obscureConfirm,
                             toggleIcon: () => setState(() => _obscureConfirm = !_obscureConfirm),
@@ -233,6 +252,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     required TextEditingController controller,
     required String label,
     required IconData icon,
+    required Color onSurface,
     bool isPassword = false,
     bool obscureText = false,
     VoidCallback? toggleIcon,
@@ -242,16 +262,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
       controller: controller,
       obscureText: isPassword ? obscureText : false,
       validator: validator,
-      style: const TextStyle(color: Colors.white),
+      style: TextStyle(color: onSurface),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(color: Colors.white38, fontSize: 14),
+        labelStyle: TextStyle(color: onSurface.withOpacity(0.4), fontSize: 14),
         prefixIcon: Icon(icon, color: goldColor, size: 22),
         suffixIcon: isPassword ? IconButton(
-          icon: Icon(obscureText ? Icons.visibility_off : Icons.visibility, color: Colors.white38, size: 20),
+          icon: Icon(obscureText ? Icons.visibility_off : Icons.visibility, color: onSurface.withOpacity(0.4), size: 20),
           onPressed: toggleIcon,
         ) : null,
-        enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: onSurface.withOpacity(0.1))),
         focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: goldColor)),
       ),
     );

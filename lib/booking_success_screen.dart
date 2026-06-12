@@ -27,7 +27,7 @@ class BookingSuccessScreen extends StatelessWidget {
     if (confirm == true) {
       try {
         final response = await http.delete(
-          Uri.parse('http://192.168.11.192/api/bookings/${bookingData['id']}'),
+          Uri.parse('https://barbergoid.vercel.app/api/bookings/${bookingData['id']}'),
         );
         if (response.statusCode == 200) {
           if (context.mounted) {
@@ -53,76 +53,116 @@ class BookingSuccessScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final goldColor = const Color(0xFFD4AF37);
     final onSurface = Theme.of(context).colorScheme.onSurface;
+    final String displayCode = bookingData['booking_id'] ?? 'BGO-${bookingData['id']}';
 
     return Scaffold(
       backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF121212) : const Color(0xFFFDFBF7),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
           child: Column(
             children: [
-              const Icon(Icons.check_circle_rounded, color: Colors.green, size: 90),
-              const SizedBox(height: 20),
-              const Text('BOOKING BERHASIL', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+              const Icon(Icons.check_circle_rounded, color: Colors.green, size: 80),
+              const SizedBox(height: 16),
+              const Text('PESANAN DITERIMA', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
               const SizedBox(height: 8),
               Text(
-                'Tunjukkan QR Code di bawah ini ke kasir',
+                'Simpan tiket ini untuk bukti saat datang',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: onSurface.withOpacity(0.6)),
+                style: TextStyle(color: onSurface.withOpacity(0.5), fontSize: 13),
               ),
-              const SizedBox(height: 40),
+              const SizedBox(height: 30),
               
               // Tiket Konfirmasi
               Container(
-                padding: const EdgeInsets.all(25),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(20),
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 20)],
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 15, offset: const Offset(0, 5))],
                 ),
                 child: Column(
                   children: [
-                    // MENGGUNAKAN QR CODE (KOTAK)
-                    BarcodeWidget(
-                      barcode: Barcode.qrCode(), 
-                      data: 'BGO-${bookingData['id'] ?? '000'}',
-                      width: 150,
-                      height: 150,
-                      color: onSurface,
+                    // Bagian Atas: QR Code
+                    Container(
+                      padding: const EdgeInsets.all(25),
+                      decoration: BoxDecoration(
+                        color: goldColor.withOpacity(0.05),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                      ),
+                      child: Column(
+                        children: [
+                          BarcodeWidget(
+                            barcode: Barcode.qrCode(), 
+                            data: displayCode,
+                            width: 140,
+                            height: 140,
+                            color: onSurface,
+                          ),
+                          const SizedBox(height: 15),
+                          Text(
+                            displayCode,
+                            style: const TextStyle(letterSpacing: 1, fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 25),
-                    Text(
-                      'BGO-${bookingData['id'] ?? '000'}',
-                      style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold, fontSize: 18),
+                    
+                    // Divider "Tiket"
+                    Row(
+                      children: [
+                        SizedBox(height: 20, width: 10, child: DecoratedBox(decoration: BoxDecoration(color: Theme.of(context).scaffoldBackgroundColor, borderRadius: const BorderRadius.horizontal(right: Radius.circular(10))))),
+                        Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: LayoutBuilder(builder: (context, constraints) {
+                          return Flex(
+                            direction: Axis.horizontal,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            mainAxisSize: MainAxisSize.max,
+                            children: List.generate((constraints.constrainWidth() / 10).floor(), (index) => SizedBox(width: 5, height: 1, child: DecoratedBox(decoration: BoxDecoration(color: Colors.grey.withOpacity(0.3))))),
+                          );
+                        }))),
+                        SizedBox(height: 20, width: 10, child: DecoratedBox(decoration: BoxDecoration(color: Theme.of(context).scaffoldBackgroundColor, borderRadius: const BorderRadius.horizontal(left: Radius.circular(10))))),
+                      ],
                     ),
-                    const SizedBox(height: 20),
-                    const Divider(),
-                    const SizedBox(height: 15),
-                    _buildInfoRow('Layanan', bookingData['service_name'] ?? '-'),
-                    _buildInfoRow('Barber', bookingData['barber_name'] ?? '-'),
-                    _buildInfoRow('Tanggal', bookingData['booking_date'] ?? '-'),
-                    _buildInfoRow('Waktu', bookingData['booking_time'] ?? '-'),
-                    _buildInfoRow('Total Bayar', _formatCurrency(bookingData['total_price'])),
-                    _buildInfoRow('Pembayaran', 'Bayar di Tempat (Unpaid)', valueColor: Colors.redAccent),
+
+                    // Bagian Bawah: Info Detail
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(25, 10, 25, 25),
+                      child: Column(
+                        children: [
+                          _buildInfoRow('Layanan', bookingData['service_name'] ?? '-'),
+                          _buildInfoRow('Barber', bookingData['barber_name'] ?? '-'),
+                          _buildInfoRow('Tanggal', bookingData['booking_date'] ?? '-'),
+                          _buildInfoRow('Waktu', bookingData['booking_time'] ?? '-'),
+                          _buildInfoRow('Nomor Antrean', (bookingData['queue_number'] ?? '-').toString(), valueColor: goldColor, isBold: true),
+                          const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Divider(thickness: 0.5)),
+                          _buildInfoRow('Total Bayar', _formatCurrency(bookingData['total_price']), valueColor: goldColor, isBold: true),
+                          _buildInfoRow('Status Bayar', (bookingData['payment_status'] ?? 'Unpaid').toUpperCase(), valueColor: Colors.redAccent, fontSize: 12),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
               
-              const SizedBox(height: 50),
+              const SizedBox(height: 40),
               
               SizedBox(
                 width: double.infinity,
                 height: 55,
                 child: ElevatedButton(
                   onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
-                  style: ElevatedButton.styleFrom(backgroundColor: goldColor, foregroundColor: Colors.black),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: goldColor, 
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
+                  ),
                   child: const Text('KEMBALI KE BERANDA', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
-              const SizedBox(height: 15),
+              const SizedBox(height: 12),
               TextButton(
                 onPressed: () => _cancelBooking(context),
-                child: const Text('BATALKAN BOOKING', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                child: const Text('BATALKAN PESANAN', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w600)),
               ),
             ],
           ),
@@ -131,20 +171,21 @@ class BookingSuccessScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildInfoRow(String label, String value, {Color? valueColor}) {
+  Widget _buildInfoRow(String label, String value, {Color? valueColor, bool isBold = false, double fontSize = 14}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(color: Colors.grey, fontSize: 14)),
-          Flexible(
+          Text(label, style: const TextStyle(color: Colors.grey, fontSize: 13)),
+          const SizedBox(width: 20),
+          Expanded(
             child: Text(
               value, 
               textAlign: TextAlign.right,
               style: TextStyle(
-                fontWeight: FontWeight.bold, 
-                fontSize: 14,
+                fontWeight: isBold ? FontWeight.bold : FontWeight.w600, 
+                fontSize: fontSize,
                 color: valueColor,
               ),
             ),

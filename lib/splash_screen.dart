@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'login_screen.dart';
+import 'onboarding_screen.dart';
 import 'home_screen.dart';
 import 'notification_service.dart';
 
@@ -51,7 +51,7 @@ class _SplashScreenState extends State<SplashScreen>
       Navigator.pushReplacement(
         context,
         PageRouteBuilder(
-          pageBuilder: (_, __, ___) => isLoggedIn ? const HomeScreen() : const LoginScreen(),
+          pageBuilder: (_, __, ___) => isLoggedIn ? const HomeScreen() : const OnboardingScreen(),
           transitionsBuilder: (_, animation, __, child) =>
               FadeTransition(opacity: animation, child: child),
           transitionDuration: const Duration(milliseconds: 800),
@@ -74,77 +74,64 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          Container(
-            decoration: const BoxDecoration(
-              image: DecorationImage(
-                image: NetworkImage('https://images.unsplash.com/photo-1512690199101-83734a87f42c?q=80&w=1000'),
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.black.withOpacity(0.7), Colors.black.withOpacity(0.9)],
-              ),
-            ),
-          ),
-          Center(
-            child: FadeTransition(
-              opacity: _fadeAnimation,
-              child: ScaleTransition(
-                scale: _scaleAnimation,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 120,
-                      height: 120,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.black26,
-                        border: Border.all(color: const Color(0xFFD4AF37), width: 2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFD4AF37).withOpacity(0.3),
-                            blurRadius: 20,
-                            spreadRadius: 5,
-                          )
-                        ],
-                      ),
-                      child: const Icon(Icons.content_cut, size: 60, color: Color(0xFFD4AF37)),
+      backgroundColor: const Color(0xFF0F0F0F), // Warna hitam solid elegan
+      body: Center(
+        child: FadeTransition(
+          opacity: _fadeAnimation,
+          child: ScaleTransition(
+            scale: _scaleAnimation,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // Logo yang elegan dan bersih
+                Container(
+                  width: 140,
+                  height: 140,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: const Color(0xFF1A1A1A),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFD4AF37).withOpacity(0.15),
+                        blurRadius: 30,
+                        spreadRadius: 10,
+                      )
+                    ],
+                  ),
+                  child: Center(
+                    child: Image.asset(
+                      'assets/images/logoterang.png',
+                      width: 90,
+                      height: 90,
+                      fit: BoxFit.contain,
                     ),
-                    const SizedBox(height: 32),
-                    const Text(
-                      'BARBER',
-                      style: TextStyle(color: Colors.white, fontSize: 42, fontWeight: FontWeight.w900, letterSpacing: 10),
-                    ),
-                    const Text(
-                      'GO',
-                      style: TextStyle(color: Color(0xFFD4AF37), fontSize: 42, fontWeight: FontWeight.w900, letterSpacing: 10),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'PREMIUM BARBERSHOP EXPERIENCE',
-                      style: TextStyle(color: Colors.white54, fontSize: 12, letterSpacing: 2, fontWeight: FontWeight.w300),
-                    ),
-                    const SizedBox(height: 80),
-                    const SizedBox(
-                      width: 30,
-                      height: 30,
-                      child: CircularProgressIndicator(color: Color(0xFFD4AF37), strokeWidth: 2),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 40),
+                // Typografi yang lebih rapi
+                const Text(
+                  'BARBER GO',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 8,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'PREMIUM EXPERIENCE',
+                  style: TextStyle(
+                    color: Color(0xFFD4AF37),
+                    fontSize: 11,
+                    letterSpacing: 4,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

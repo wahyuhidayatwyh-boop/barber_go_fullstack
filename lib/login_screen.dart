@@ -18,7 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   final goldColor = const Color(0xFFD4AF37);
   bool _isLoading = false;
-  final String _serverIp = '192.168.11.192'; // IP Laptop Anda
+  final String _baseUrl = 'https://barbergoid.vercel.app';
 
   Future<void> _login() async {
     if (_emailController.text.isEmpty || _passwordController.text.isEmpty) {
@@ -28,57 +28,71 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _isLoading = true);
     
-    final String apiUrl = 'http://$_serverIp/api/login';
+    final String apiUrl = '$_baseUrl/api/login';
 
     try {
       final response = await http.post(
         Uri.parse(apiUrl),
-        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: jsonEncode({
           'email': _emailController.text,
           'password': _passwordController.text,
         }),
       ).timeout(const Duration(seconds: 15));
 
-      final data = jsonDecode(response.body);
+      if (response.headers['content-type']?.contains('application/json') ?? false) {
+        final data = jsonDecode(response.body);
 
-      if (response.statusCode == 200) {
-        final prefs = await SharedPreferences.getInstance();
-        final userData = data['user'];
-        
-        await prefs.setBool('isLoggedIn', true);
-        await prefs.setInt('userId', userData['id']);
-        await prefs.setString('userName', userData['name']);
-        await prefs.setString('userEmail', userData['email']);
-        await prefs.setString('userPhone', userData['phone'] ?? '');
+        if (response.statusCode == 200) {
+          final prefs = await SharedPreferences.getInstance();
+          final userData = data['user'];
+          
+          await prefs.setBool('isLoggedIn', true);
+          await prefs.setInt('userId', userData['id']);
+          await prefs.setString('userName', userData['name']);
+          await prefs.setString('userEmail', userData['email']);
+          await prefs.setString('userPhone', userData['phone'] ?? '');
 
-        // --- BAGIAN PENTING: SIMPAN URL FOTO PROFIL ---
-        String? imageUrl = userData['image_url'];
-        if (imageUrl != null) {
-          // Ganti localhost/127.0.0.1 menjadi IP Laptop
-          imageUrl = imageUrl.replaceAll('localhost', _serverIp).replaceAll('127.0.0.1', _serverIp);
-        }
-        await prefs.setString('userImage', imageUrl ?? '');
+          String? imageUrl = userData['image_url'];
+          if (imageUrl != null) {
+            imageUrl = imageUrl
+                .replaceAll('localhost', 'barbergoid.vercel.app')
+                .replaceAll('127.0.0.1', 'barbergoid.vercel.app')
+                .replaceAll('10.190.1.123', 'barbergoid.vercel.app')
+                .replaceAll('192.168.1.16', 'barbergoid.vercel.app');
 
-        await NotificationService.showNotification(
-          id: 1,
-          title: 'Login Berhasil',
-          body: 'Selamat datang kembali, ${userData['name']}!',
-        );
+            if (!imageUrl.startsWith('http')) {
+               imageUrl = '$_baseUrl$imageUrl';
+            }
+          }
+          await prefs.setString('userImage', imageUrl ?? '');
+          await prefs.setInt('userImageVersion', 0);
 
-        if (mounted) {
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(builder: (context) => const HomeScreen()),
-            (route) => false,
+          await NotificationService.showNotification(
+            id: 1,
+            title: 'Login Berhasil',
+            body: 'Selamat datang kembali, ${userData['name']}!',
           );
+
+          if (mounted) {
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(builder: (context) => const HomeScreen()),
+              (route) => false,
+            );
+          }
+        } else {
+          _showError(data['message'] ?? 'Email atau Password salah');
         }
       } else {
-        _showError(data['message'] ?? 'Email atau Password salah');
+        _showError('Server memberikan respon tidak valid (Bukan JSON).');
       }
     } catch (e) {
-      _showError('Gagal terhubung ke server (IP: $_serverIp)');
-      debugPrint("Login Error: $e");
+      _showError('Gagal terhubung ke server');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -92,8 +106,11 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color onSurface = Theme.of(context).colorScheme.onSurface;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF121212),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Stack(
         children: [
           Container(
@@ -109,7 +126,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.black.withOpacity(0.2), const Color(0xFF121212)],
+                  colors: [
+                    Colors.black.withOpacity(0.2), 
+                    Theme.of(context).scaffoldBackgroundColor
+                  ],
                 ),
               ),
             ),
@@ -124,31 +144,70 @@ class _LoginScreenState extends State<LoginScreen> {
                   Center(
                     child: Column(
                       children: [
-                        Icon(Icons.content_cut, color: goldColor, size: 48),
+                        Image.asset(
+                          isDark ? 'assets/images/logoterang.png' : 'assets/images/logogelap.png',
+                          height: 80,
+                        ),
                         const SizedBox(height: 8),
-                        const Text(
-                          'CUKURMEN',
-                          style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 4),
+                        Text(
+                          'BarberGo',
+                          style: TextStyle(
+                            color: onSurface, 
+                            fontSize: 20, 
+                            fontWeight: FontWeight.bold, 
+                            letterSpacing: 4
+                          ),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 80),
-                  const Text('Selamat Datang', style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold)),
-                  Text('Silakan login untuk memesan layanan', style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 14)),
+                  Text(
+                    'Selamat Datang', 
+                    style: TextStyle(
+                      color: onSurface, 
+                      fontSize: 32, 
+                      fontWeight: FontWeight.bold
+                    )
+                  ),
+                  Text(
+                    'Silakan login untuk memesan layanan', 
+                    style: TextStyle(
+                      color: onSurface.withOpacity(0.6), 
+                      fontSize: 14
+                    )
+                  ),
                   const SizedBox(height: 32),
                   Container(
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1E1E1E),
+                      color: Theme.of(context).colorScheme.surface,
                       borderRadius: BorderRadius.circular(15),
-                      border: Border.all(color: Colors.white10),
+                      border: Border.all(color: onSurface.withOpacity(0.1)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.05),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        )
+                      ],
                     ),
                     child: Column(
                       children: [
-                        _buildTextField(controller: _emailController, label: 'Email', icon: Icons.email_outlined),
+                        _buildTextField(
+                          controller: _emailController, 
+                          label: 'Email', 
+                          icon: Icons.email_outlined,
+                          onSurface: onSurface,
+                        ),
                         const SizedBox(height: 20),
-                        _buildTextField(controller: _passwordController, label: 'Password', icon: Icons.lock_outline, isPassword: true),
+                        _buildTextField(
+                          controller: _passwordController, 
+                          label: 'Password', 
+                          icon: Icons.lock_outline, 
+                          isPassword: true,
+                          onSurface: onSurface,
+                        ),
                         const SizedBox(height: 32),
                         SizedBox(
                           width: double.infinity,
@@ -175,7 +234,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: RichText(
                         text: TextSpan(
                           text: 'Belum punya akun? ',
-                          style: const TextStyle(color: Colors.white60),
+                          style: TextStyle(color: onSurface.withOpacity(0.6)),
                           children: [
                             TextSpan(text: 'Daftar', style: TextStyle(color: goldColor, fontWeight: FontWeight.bold)),
                           ],
@@ -192,16 +251,22 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildTextField({required TextEditingController controller, required String label, required IconData icon, bool isPassword = false}) {
+  Widget _buildTextField({
+    required TextEditingController controller, 
+    required String label, 
+    required IconData icon, 
+    required Color onSurface,
+    bool isPassword = false
+  }) {
     return TextField(
       controller: controller,
       obscureText: isPassword,
-      style: const TextStyle(color: Colors.white),
+      style: TextStyle(color: onSurface),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(color: Colors.white38, fontSize: 14),
+        labelStyle: TextStyle(color: onSurface.withOpacity(0.4), fontSize: 14),
         prefixIcon: Icon(icon, color: goldColor, size: 22),
-        enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
+        enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: onSurface.withOpacity(0.1))),
         focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: goldColor)),
       ),
     );

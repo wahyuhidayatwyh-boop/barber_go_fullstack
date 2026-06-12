@@ -29,11 +29,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   File? _imageFile;
   String? _currentImageUrl;
   bool _isUpdating = false;
+  int _imageVersion = 0;
   final goldColor = const Color(0xFFD4AF37);
 
-  // KONSTANTA BACKEND (WAJIB SESUAI REQUEST)
-  static const String serverIp = '192.168.11.192';
-  static const String baseUrl = 'http://192.168.11.192';
+  // KONSTANTA BACKEND
+  static const String serverHost = 'barbergoid.vercel.app';
+  static const String baseUrl = 'https://barbergoid.vercel.app';
 
   @override
   void initState() {
@@ -48,16 +49,25 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
       _currentImageUrl = prefs.getString('userImage');
+      _imageVersion = prefs.getInt('userImageVersion') ?? 0;
     });
   }
 
   String _fixImageUrl(String url) {
-    if (url.contains('localhost')) {
-      return url.replaceAll('localhost', serverIp);
-    } else if (url.contains('127.0.0.1')) {
-      return url.replaceAll('127.0.0.1', serverIp);
+    String fixedUrl = url
+        .replaceAll('localhost', serverHost)
+        .replaceAll('127.0.0.1', serverHost)
+        .replaceAll('10.190.1.123', serverHost)
+        .replaceAll('192.168.1.16', serverHost);
+
+    if (_imageVersion > 0) {
+      if (fixedUrl.contains('?')) {
+        fixedUrl = '$fixedUrl&lv=$_imageVersion';
+      } else {
+        fixedUrl = '$fixedUrl?lv=$_imageVersion';
+      }
     }
-    return url;
+    return fixedUrl;
   }
 
   Future<void> _pickImage() async {
@@ -72,7 +82,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _handleUpdate() async {
-    if (_nameController.text.isEmpty) return;
+    if (_nameController.text.isEmpty) {
+      _showSnackBar("Nama wajib diisi", Colors.orange);
+      return;
+    }
 
     setState(() => _isUpdating = true);
     final prefs = await SharedPreferences.getInstance();
@@ -84,53 +97,84 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       return;
     }
 
-    var request = http.MultipartRequest(
-      'POST',
-      Uri.parse('$baseUrl/api/update-profile'),
-    );
-
-    request.fields['user_id'] = userId.toString();
-    request.fields['name'] = _nameController.text;
-    request.fields['email'] = _emailController.text;
-    request.fields['phone'] = _phoneController.text;
-
-    if (_imageFile != null) {
-      request.files.add(await http.MultipartFile.fromPath('image', _imageFile!.path));
-    }
-
     try {
-      final streamedResponse = await request.send().timeout(const Duration(seconds: 20));
+      final String apiUrl = '$baseUrl/api/update-profile';
+      var request = http.MultipartRequest('POST', Uri.parse(apiUrl));
+
+      // Header WAJIB agar Laravel mengenali ini sebagai API
+      request.headers.addAll({
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      });
+
+      request.fields['user_id'] = userId.toString();
+      request.fields['name'] = _nameController.text.trim();
+      request.fields['email'] = _emailController.text.trim();
+      request.fields['phone'] = _phoneController.text.trim();
+
+      if (_imageFile != null) {
+        // Cek ukuran file (Vercel limit 4.5MB)
+        int fileSize = await _imageFile!.length();
+        if (fileSize > 4 * 1024 * 1024) { 
+           _showSnackBar("Ukuran foto terlalu besar (Max 4MB)", Colors.orange);
+           setState(() => _isUpdating = false);
+           return;
+        }
+
+        request.files.add(await http.MultipartFile.fromPath(
+          'image', 
+          _imageFile!.path,
+        ));
+      }
+
+      // Kirim Request dengan Timeout 60 detik
+      final streamedResponse = await request.send().timeout(const Duration(seconds: 60));
       final response = await http.Response.fromStream(streamedResponse);
-      final data = jsonDecode(response.body);
 
-      if (data['status'] == 'success') {
-        final userData = data['user'];
-        
-        String? finalImageUrl = userData['image_url'];
-        if (finalImageUrl != null) {
-          finalImageUrl = _fixImageUrl(finalImageUrl);
-        }
+      debugPrint("Update Profile Status: ${response.statusCode}");
 
-        await prefs.setString('userName', userData['name']);
-        await prefs.setString('userEmail', userData['email']);
-        await prefs.setString('userPhone', userData['phone']);
+      if (response.headers['content-type']?.contains('application/json') ?? false) {
+        final data = jsonDecode(response.body);
 
-        if (finalImageUrl != null) {
-          await prefs.setString('userImage', finalImageUrl);
-        }
+        if (response.statusCode == 200 && data['status'] == 'success') {
+          final userData = data['user'];
+          
+          await prefs.setString('userName', userData['name'] ?? '');
+          await prefs.setString('userEmail', userData['email'] ?? '');
+          await prefs.setString('userPhone', userData['phone'] ?? '');
 
-        if (mounted) {
+          if (userData['image_url'] != null) {
+            int currentVersion = prefs.getInt('userImageVersion') ?? 0;
+            int newVersion = currentVersion + 1;
+            await prefs.setInt('userImageVersion', newVersion);
+            _imageVersion = newVersion;
+            
+            String fixedUrl = _fixImageUrl(userData['image_url']);
+            await prefs.setString('userImage', fixedUrl);
+          }
+
+          if (mounted) {
+            setState(() => _isUpdating = false);
+            _showSnackBar("Profil Berhasil Diupdate!", Colors.green);
+            Navigator.pop(context, true); 
+          }
+        } else {
           setState(() => _isUpdating = false);
-          _showSnackBar("Profil Berhasil Diperbarui!", Colors.green);
-          Navigator.pop(context, true); 
+          _showSnackBar(data['message'] ?? "Gagal menyimpan perubahan", Colors.red);
         }
       } else {
         setState(() => _isUpdating = false);
-        _showSnackBar(data['message'] ?? "Gagal memperbarui", Colors.red);
+        if (response.statusCode == 413) {
+          _showSnackBar("Gagal: Ukuran foto terlalu besar untuk server.", Colors.red);
+        } else {
+          _showSnackBar("Server Error (${response.statusCode}). Coba lagi nanti.", Colors.red);
+        }
+        debugPrint("HTML Error: ${response.body}");
       }
     } catch (e) {
       setState(() => _isUpdating = false);
-      _showSnackBar("Koneksi Gagal ke Server", Colors.red);
+      _showSnackBar("Gagal terhubung ke server. Periksa internet.", Colors.red);
+      debugPrint("Update Error: $e");
     }
   }
 
@@ -173,11 +217,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   CircleAvatar(
                     radius: 60,
                     backgroundColor: Colors.grey[800],
-                    backgroundImage: _imageFile != null
-                        ? FileImage(_imageFile!)
-                        : (_currentImageUrl != null && _currentImageUrl!.isNotEmpty
-                            ? NetworkImage(_fixImageUrl(_currentImageUrl!))
-                            : const NetworkImage('https://i.pravatar.cc/150?u=user')) as ImageProvider,
+                    child: ClipOval(
+                      child: _imageFile != null
+                          ? Image.file(_imageFile!, width: 120, height: 120, fit: BoxFit.cover)
+                          : Image.network(
+                              _currentImageUrl != null && _currentImageUrl!.isNotEmpty
+                                  ? _fixImageUrl(_currentImageUrl!)
+                                  : 'https://i.pravatar.cc/150?u=user',
+                              width: 120, height: 120, fit: BoxFit.cover,
+                              errorBuilder: (context, error, _) =>
+                                  Icon(Icons.person, size: 60, color: Colors.grey[400]),
+                            ),
+                    ),
                   ),
                   Positioned(
                     bottom: 0,

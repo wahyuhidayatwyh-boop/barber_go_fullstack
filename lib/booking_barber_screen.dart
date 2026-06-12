@@ -24,6 +24,9 @@ class _BookingBarberScreenState extends State<BookingBarberScreen> {
   List<dynamic> _barbers = [];
   bool _isLoading = true;
 
+  // GUNAKAN BASE URL YANG KONSISTEN
+  static const String baseUrl = 'https://barbergoid.vercel.app';
+
   @override
   void initState() {
     super.initState();
@@ -31,8 +34,7 @@ class _BookingBarberScreenState extends State<BookingBarberScreen> {
   }
 
   Future<void> _fetchBarbers() async {
-    // TAMBAHKAN PORT :8000 AGAR BISA KONEK KE LARAVEL
-    const String apiUrl = 'http://192.168.11.192/api/barbers';
+    const String apiUrl = '$baseUrl/api/barbers';
     try {
       final response = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
@@ -48,6 +50,18 @@ class _BookingBarberScreenState extends State<BookingBarberScreen> {
       debugPrint("Gagal terhubung ke API: $e");
       setState(() => _isLoading = false);
     }
+  }
+
+  String _fixImageUrl(String? url, String fallbackName) {
+    if (url == null || url.isEmpty || url == 'null') {
+      return 'https://ui-avatars.com/api/?name=${Uri.encodeComponent(fallbackName)}&background=D4AF37&color=000&size=150';
+    }
+    
+    String fixedUrl = url;
+    if (fixedUrl.contains('i.ibb.co')) {
+      fixedUrl = 'https://wsrv.nl/?url=${fixedUrl.replaceFirst('https://', '')}';
+    }
+    return fixedUrl;
   }
 
   @override
@@ -88,12 +102,12 @@ class _BookingBarberScreenState extends State<BookingBarberScreen> {
             child: _isLoading 
               ? const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)))
               : _barbers.isEmpty
-                ? const Center(child: Text('Barber tidak tersedia\nCek Server (php artisan serve)', textAlign: TextAlign.center))
+                ? const Center(child: Text('Barber tidak tersedia', textAlign: TextAlign.center))
                 : GridView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
-                      childAspectRatio: 0.8,
+                      childAspectRatio: 0.75, // Disesuaikan untuk specialty & rating
                       mainAxisSpacing: 15,
                       crossAxisSpacing: 15,
                     ),
@@ -101,6 +115,7 @@ class _BookingBarberScreenState extends State<BookingBarberScreen> {
                     itemBuilder: (context, index) {
                       final barber = _barbers[index];
                       final isSelected = _selectedBarber == barber['name'];
+                      final double rating = double.tryParse(barber['rating']?.toString() ?? '0') ?? 0;
 
                       return GestureDetector(
                         onTap: () {
@@ -121,17 +136,35 @@ class _BookingBarberScreenState extends State<BookingBarberScreen> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               CircleAvatar(
-                                radius: 40,
-                                backgroundImage: NetworkImage(barber['image_url'] ?? 'https://i.pravatar.cc/150'),
+                                radius: 35,
+                                backgroundImage: NetworkImage(
+                                  _fixImageUrl(barber['image_url']?.toString(), barber['name'] ?? 'Barber')
+                                ),
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 10),
                               Text(
                                 barber['name'] ?? '',
                                 style: TextStyle(color: onSurface, fontWeight: FontWeight.bold),
+                                textAlign: TextAlign.center,
                               ),
                               Text(
-                                barber['experience'] ?? '',
-                                style: TextStyle(color: onSurface.withOpacity(0.5), fontSize: 12),
+                                barber['specialty'] ?? 'Barber',
+                                style: TextStyle(color: onSurface.withOpacity(0.5), fontSize: 11),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 5),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(Icons.star, color: Colors.amber, size: 14),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    rating.toStringAsFixed(1),
+                                    style: TextStyle(color: onSurface, fontSize: 12, fontWeight: FontWeight.bold),
+                                  ),
+                                ],
                               ),
                             ],
                           ),

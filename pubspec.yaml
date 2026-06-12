@@ -17,11 +17,20 @@ dependencies:
   intl: ^0.19.0
   barcode_widget: ^2.0.4
   image_picker: ^1.0.7 # Tambahkan ini
+  timezone: ^0.10.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/logoterang.png"
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "assets/images/logoterang.png"
 
 flutter:
   uses-material-design: true

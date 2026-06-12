@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+  import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'dart:async';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:intl/intl.dart';
 import 'main.dart'; 
 import 'booking_service_screen.dart'; 
 import 'login_screen.dart'; 
@@ -29,10 +31,11 @@ class _HomeScreenState extends State<HomeScreen> {
   String _profileEmail = '';
   String _profilePhone = '';
   String? _profileImage;
+  int _imageVersion = 0;
 
-  // KONSTANTA BACKEND (WAJIB SESUAI REQUEST)
-  static const String serverIp = '192.168.11.192';
-  static const String baseUrl = 'http://192.168.11.192';
+  // KONSTANTA BACKEND
+  static const String serverHost = 'barbergoid.vercel.app';
+  static const String baseUrl = 'https://barbergoid.vercel.app';
 
   // Data dari API
   List<dynamic> _services = [];
@@ -44,16 +47,29 @@ class _HomeScreenState extends State<HomeScreen> {
   // Data Status Barbershop Dinamis
   bool _isBarberOpen = false;
   int _totalQueue = 0;
-  String _shopName = 'CUKURMEN Barbershop';
+  String _shopName = 'BarberGo Barbershop';
   String _shopAddress = 'Jl. Merdeka No. 123, Jakarta Pusat';
 
   final List<String> _categories = ['Semua', 'Pomade', 'Shampoo', 'Tonic', 'Beard Oil', 'Lainnya'];
   final Color goldColor = const Color(0xFFD4AF37);
 
+  // Timer untuk auto-refresh booking status
+  Timer? _bookingRefreshTimer;
+
   @override
   void initState() {
     super.initState();
     _initData();
+    // Auto-refresh booking status setiap 30 detik
+    _bookingRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _fetchActiveBooking();
+    });
+  }
+
+  @override
+  void dispose() {
+    _bookingRefreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _initData() async {
@@ -70,13 +86,17 @@ class _HomeScreenState extends State<HomeScreen> {
       _profileEmail = prefs.getString('userEmail') ?? '';
       _profilePhone = prefs.getString('userPhone') ?? '-';
       _profileImage = prefs.getString('userImage');
+      _imageVersion = prefs.getInt('userImageVersion') ?? 0;
     });
   }
 
   // PERBAIKAN LOGIC IMAGE URL
-  String _fixImageUrl(String? url) {
+  String _fixImageUrl(String? url, {bool isProfile = false, String placeholderName = 'BarberGO'}) {
     if (url == null || url.isEmpty || url == "null") {
-      return 'https://i.pravatar.cc/150?u=$_profileName';
+      if (isProfile) {
+        return 'https://i.pravatar.cc/150?u=$_profileName';
+      }
+      return 'https://ui-avatars.com/api/?name=${Uri.encodeComponent(placeholderName)}&background=random&color=fff&size=200';
     }
     
     String fixedUrl = url;
@@ -86,20 +106,41 @@ class _HomeScreenState extends State<HomeScreen> {
       fixedUrl = '$baseUrl/storage/services/$fixedUrl';
     }
 
-    if (fixedUrl.contains('localhost')) {
-      fixedUrl = fixedUrl.replaceAll('localhost', serverIp);
-    } else if (fixedUrl.contains('127.0.0.1')) {
-      fixedUrl = fixedUrl.replaceAll('127.0.0.1', serverIp);
-    }
+    fixedUrl = fixedUrl
+        .replaceAll('localhost', serverHost)
+        .replaceAll('127.0.0.1', serverHost)
+        .replaceAll('10.190.1.123', serverHost)
+        .replaceAll('192.168.1.16', serverHost);
     
+    // Cache busting untuk foto profil
+    if (isProfile && _imageVersion > 0) {
+      if (fixedUrl.contains('?')) {
+        fixedUrl = '$fixedUrl&lv=$_imageVersion';
+      } else {
+        fixedUrl = '$fixedUrl?lv=$_imageVersion';
+      }
+    }
+
+    // Bypass ISP Block (CitraNet dll) untuk ImgBB
+    if (fixedUrl.contains('i.ibb.co')) {
+      fixedUrl = 'https://wsrv.nl/?url=${fixedUrl.replaceFirst('https://', '')}';
+    }
+
     return fixedUrl;
   }
 
   Future<void> _fetchHomeData() async {
     const String apiUrl = '$baseUrl/api/home-data';
     try {
-      final response = await http.get(Uri.parse(apiUrl)).timeout(const Duration(seconds: 15));
-      if (response.statusCode == 200) {
+      final response = await http.get(
+        Uri.parse(apiUrl),
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      ).timeout(const Duration(seconds: 15));
+      
+      if (response.statusCode == 200 && (response.headers['content-type']?.contains('application/json') ?? false)) {
         final data = jsonDecode(response.body);
         setState(() {
           _services = data['services'] ?? [];
@@ -109,7 +150,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (data['barber_status'] != null) {
             _isBarberOpen = data['barber_status']['is_open'] ?? false;
             _totalQueue = data['barber_status']['total_queue'] ?? 0;
-            _shopName = data['barber_status']['shop_name'] ?? 'CUKURMEN Barbershop';
+            _shopName = data['barber_status']['shop_name'] ?? 'BarberGo Barbershop';
             _shopAddress = data['barber_status']['address'] ?? 'Jl. Merdeka No. 123, Jakarta Pusat';
           }
           
@@ -128,8 +169,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_userId == null) return;
     final String apiUrl = '$baseUrl/api/active-booking?user_id=$_userId';
     try {
-      final response = await http.get(Uri.parse(apiUrl));
-      if (response.statusCode == 200) {
+      final response = await http.get(
+        Uri.parse(apiUrl),
+        headers: {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      );
+      if (response.statusCode == 200 && (response.headers['content-type']?.contains('application/json') ?? false)) {
         final res = jsonDecode(response.body);
         setState(() {
           _activeBooking = res['data'];
@@ -138,6 +185,12 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       debugPrint("Error ambil booking aktif: $e");
     }
+  }
+
+  String _formatCurrency(dynamic amount) {
+    if (amount == null) return "Rp 0";
+    final formatter = NumberFormat.currency(locale: 'id', symbol: 'Rp ', decimalDigits: 0);
+    return formatter.format(amount is String ? int.tryParse(amount) ?? 0 : amount);
   }
 
   void _showLogoutConfirmation() {
@@ -181,9 +234,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
 
-    // REFRESH DATA JIKA EDIT SUKSES
+    // REFRESH DATA JIKA EDIT SUKSES — bersihkan cache gambar Flutter
     if (result == true) {
-      await _loadUserData();
+      PaintingBinding.instance.imageCache.clear();
+      await _loadUserData(); // Ini juga akan refresh _imageVersion, memaksa rebuild widget gambar
     }
   }
 
@@ -206,9 +260,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     AspectRatio(
                       aspectRatio: 1,
                       child: Image.network(
-                        _fixImageUrl(product['image_url']), 
-                        fit: BoxFit.cover, 
-                        errorBuilder: (context, error, stackTrace) => Container(color: Colors.grey[200], child: const Icon(Icons.broken_image, size: 50))
+                        _fixImageUrl(product['image_url'], placeholderName: product['name'] ?? 'Produk'),
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) => Container(color: Colors.grey[200], child: const Icon(Icons.broken_image, color: Colors.grey)),
                       ),
                     ),
                     Padding(
@@ -219,7 +273,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(product['price']?.toString() ?? '', style: TextStyle(color: goldColor, fontSize: 24, fontWeight: FontWeight.bold)),
+                              Text(_formatCurrency(product['price']), style: TextStyle(color: goldColor, fontSize: 24, fontWeight: FontWeight.bold)),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                 decoration: BoxDecoration(
@@ -296,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _services.isEmpty 
               ? const Text('Belum ada layanan', style: TextStyle(color: Colors.grey))
               : SizedBox(
-                  height: 130,
+                  height: 115,
                   child: ListView.builder(
                     scrollDirection: Axis.horizontal,
                     itemCount: _services.length,
@@ -324,7 +378,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _allProducts.isEmpty
               ? const Text('Belum ada produk', style: TextStyle(color: Colors.grey))
               : SizedBox(
-                  height: 250,
+                  height: 220,
                   child: ListView.builder(
                     scrollDirection: Axis.horizontal,
                     itemCount: _allProducts.length > 5 ? 5 : _allProducts.length,
@@ -382,7 +436,12 @@ class _HomeScreenState extends State<HomeScreen> {
             ? Center(child: Text('Produk tidak ditemukan', style: TextStyle(color: onSurfaceColor.withOpacity(0.5)))) 
             : GridView.builder(
                 padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: 0.62, mainAxisSpacing: 12, crossAxisSpacing: 12),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisExtent: 240, // Tinggi card tetap, tidak overflow
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                ),
                 itemCount: filteredProducts.length,
                 itemBuilder: (context, index) => _productCardGrid(filteredProducts[index], onSurfaceColor),
               ),
@@ -400,9 +459,16 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Row(children: [
             CircleAvatar(
-              radius: 40, 
+              radius: 40,
               backgroundColor: Colors.grey[300],
-              backgroundImage: NetworkImage(_fixImageUrl(_profileImage)),
+              child: ClipOval(
+                child: Image.network(
+                  _fixImageUrl(_profileImage, isProfile: true),
+                  key: ValueKey('profile_$_imageVersion'),
+                  width: 80, height: 80, fit: BoxFit.cover,
+                  errorBuilder: (context, error, _) => Icon(Icons.person, size: 40, color: Colors.grey[600]),
+                ),
+              ),
             ),
             const SizedBox(width: 20),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -428,71 +494,156 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildActiveBookingCard(Color onSurface) {
+    final String bookingCode = _activeBooking!['booking_id'] ?? 'BGO-${_activeBooking!['id']}';
     return Container(
       margin: const EdgeInsets.only(bottom: 25),
-      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: goldColor.withOpacity(0.1),
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(15),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 4))],
         border: Border.all(color: goldColor.withOpacity(0.3)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Booking Aktif', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(color: Colors.orange.withOpacity(0.2), borderRadius: BorderRadius.circular(5)),
-                child: const Text('Menunggu', style: TextStyle(color: Colors.orange, fontSize: 10, fontWeight: FontWeight.bold)),
-              ),
-            ],
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            decoration: BoxDecoration(
+              color: goldColor.withOpacity(0.1),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(bookingCode, style: TextStyle(color: goldColor, fontWeight: FontWeight.bold, fontSize: 13)),
+                _buildStatusBadge(_activeBooking!['status'] ?? 'pending'),
+              ],
+            ),
           ),
-          const SizedBox(height: 15),
-          Row(
-            children: [
-              Icon(Icons.cut, color: goldColor, size: 20),
-              const SizedBox(width: 10),
-              Text(_activeBooking!['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const Icon(Icons.person, color: Colors.grey, size: 20),
-              const SizedBox(width: 10),
-              Text(_activeBooking!['barber_name'] ?? '', style: const TextStyle(color: Colors.grey)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
-              const SizedBox(width: 10),
-              Text("${_activeBooking!['booking_date']} | ${_activeBooking!['booking_time']}", style: const TextStyle(color: Colors.grey)),
-            ],
-          ),
-          const SizedBox(height: 15),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => BookingSuccessScreen(bookingData: _activeBooking!)),
-                ).then((_) => _fetchActiveBooking());
-              },
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: goldColor),
-                foregroundColor: goldColor
-              ),
-              child: const Text('LIHAT QR CODE'),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.cut, color: goldColor, size: 20),
+                    const SizedBox(width: 10),
+                    Text(_activeBooking!['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.person, color: Colors.grey, size: 20),
+                    const SizedBox(width: 10),
+                    Text(_activeBooking!['barber_name'] ?? '', style: const TextStyle(color: Colors.grey)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
+                    const SizedBox(width: 10),
+                    Text('${_activeBooking!['booking_date']} | ${_activeBooking!['booking_time']}', style: const TextStyle(color: Colors.grey)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(Icons.format_list_numbered, color: goldColor, size: 20),
+                    const SizedBox(width: 10),
+                    RichText(
+                      text: TextSpan(
+                        style: TextStyle(color: onSurface),
+                        children: [
+                          const TextSpan(text: 'Nomor Antrean: ', style: TextStyle(color: Colors.grey)),
+                          TextSpan(text: '${_activeBooking!['queue_number'] ?? '-'}', style: TextStyle(color: goldColor, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.people_outline, color: Colors.grey, size: 20),
+                    const SizedBox(width: 10),
+                    RichText(
+                      text: TextSpan(
+                        style: TextStyle(color: onSurface),
+                        children: [
+                          const TextSpan(text: 'Antrean di Depan: ', style: TextStyle(color: Colors.grey)),
+                          TextSpan(text: '${_activeBooking!['people_ahead'] ?? '0'} orang', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 15),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (context) => BookingSuccessScreen(bookingData: _activeBooking!)),
+                      ).then((_) => _fetchActiveBooking());
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: goldColor,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      elevation: 0,
+                    ),
+                    child: const Text('LIHAT QR CODE'),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildStatusBadge(String status) {
+    Color bgColor;
+    Color textColor;
+    String label;
+
+    switch (status.toLowerCase()) {
+      case 'confirmed':
+        bgColor = const Color(0xFFD4AF37).withOpacity(0.2);
+        textColor = const Color(0xFFD4AF37);
+        label = 'CHECK-IN';
+        break;
+      case 'in_progress':
+      case 'processing':
+        bgColor = Colors.blue.withOpacity(0.2);
+        textColor = Colors.blue;
+        label = 'SEDANG DICUKUR';
+        break;
+      case 'completed':
+        bgColor = Colors.green.withOpacity(0.2);
+        textColor = Colors.green;
+        label = 'SELESAI';
+        break;
+      case 'cancelled':
+        bgColor = Colors.red.withOpacity(0.2);
+        textColor = Colors.red;
+        label = 'DIBATALKAN';
+        break;
+      case 'pending':
+      default:
+        bgColor = Colors.orange.withOpacity(0.2);
+        textColor = Colors.orange;
+        label = 'MENUNGGU';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(5)),
+      child: Text(label, style: TextStyle(color: textColor, fontSize: 10, fontWeight: FontWeight.bold)),
     );
   }
 
@@ -510,9 +661,16 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(onPressed: () => themeNotifier.value = isDark ? ThemeMode.light : ThemeMode.dark, icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, color: goldColor)),
           const SizedBox(width: 10),
           CircleAvatar(
-            radius: 18, 
+            radius: 18,
             backgroundColor: Colors.grey[300],
-            backgroundImage: NetworkImage(_fixImageUrl(_profileImage)),
+            child: ClipOval(
+              child: Image.network(
+                _fixImageUrl(_profileImage, isProfile: true),
+                key: ValueKey('profile_$_imageVersion'),
+                width: 36, height: 36, fit: BoxFit.cover,
+                errorBuilder: (context, error, _) => Icon(Icons.person, size: 18, color: Colors.grey[600]),
+              ),
+            ),
           ),
         ])
       ],
@@ -532,7 +690,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Icon(Icons.circle, color: _isBarberOpen ? Colors.green : Colors.red, size: 8), 
                   const SizedBox(width: 8), 
-                  Text(_isBarberOpen ? 'Barbershop Buka' : 'Barbershop Tutup', style: TextStyle(color: _isBarberOpen ? Colors.green : Colors.red, fontWeight: FontWeight.w600))
+                  Text(_isBarberOpen ? 'BarberGo Buka' : 'BarberGo Tutup', style: TextStyle(color: _isBarberOpen ? Colors.green : Colors.red, fontWeight: FontWeight.w600))
                 ]
               ), 
               Text('$_totalQueue Antrean', style: TextStyle(color: gold, fontWeight: FontWeight.bold))
@@ -560,10 +718,67 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildPromoBanner(dynamic banner) {
-    return Container(
-      height: 160, width: double.infinity,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), image: DecorationImage(image: NetworkImage(_fixImageUrl(banner['image_url'])), fit: BoxFit.cover)),
-      child: Container(decoration: BoxDecoration(borderRadius: BorderRadius.circular(15), gradient: LinearGradient(colors: [Colors.black87, Colors.transparent], begin: Alignment.bottomLeft)), padding: const EdgeInsets.all(20), child: Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [Text(banner['title'] ?? 'Promo', style: TextStyle(color: goldColor, fontWeight: FontWeight.bold, fontSize: 18)), Text(banner['description'] ?? '', style: const TextStyle(color: Colors.white, fontSize: 12))])),
+    final bannerUrl = _fixImageUrl(banner['image_url'], placeholderName: banner['title'] ?? 'Promo');
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Container(
+          height: 170, width: double.infinity,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(15)),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.network(
+                bannerUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(
+                  color: const Color(0xFF2A2A2A),
+                  child: Icon(Icons.image_not_supported, color: goldColor, size: 40),
+                ),
+              ),
+              // Gradient dari bawah agar teks terbaca
+              Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.black, Colors.black54, Colors.transparent],
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    stops: [0.0, 0.5, 1.0],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      banner['title'] ?? 'Promo',
+                      style: const TextStyle(
+                        color: Color(0xFFD4AF37),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15, // Kecilkan dari 18 → 15
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      banner['description'] ?? '',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
+                      maxLines: 1, // Kurangi ke 1 baris agar tidak overflow
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
     );
   }
 
@@ -573,10 +788,11 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Padding(
         padding: const EdgeInsets.only(right: 15),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              height: 70,
-              width: 70,
+              height: 65,
+              width: 65,
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.circular(15),
@@ -592,31 +808,26 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(13),
                 child: Image.network(
-                  _fixImageUrl(s['image_url']),
+                  _fixImageUrl(s['image_url'], placeholderName: s['name'] ?? 'Layanan'),
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => 
-                      Icon(Icons.cut, color: goldColor, size: 30),
+                  errorBuilder: (context, error, stackTrace) =>
+                      Icon(Icons.cut, color: goldColor, size: 28),
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              s['name'] ?? '',
-              style: TextStyle(
-                color: onSurface, 
-                fontSize: 12, 
-                fontWeight: FontWeight.w600,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              "Rp ${s['price'] ?? '0'}",
-              style: TextStyle(
-                color: goldColor, 
-                fontSize: 11, 
-                fontWeight: FontWeight.bold,
+            const SizedBox(height: 6),
+            SizedBox(
+              width: 65,
+              child: Text(
+                s['name'] ?? '',
+                style: TextStyle(
+                  color: onSurface, 
+                  fontSize: 11, 
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
               ),
             ),
           ],
@@ -630,21 +841,63 @@ class _HomeScreenState extends State<HomeScreen> {
     return GestureDetector(
       onTap: () => _showProductDetail(p),
       child: Container(
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(10), boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)]), 
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)]
+        ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start, 
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AspectRatio(aspectRatio: 1, child: ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(10)), child: Image.network(_fixImageUrl(p['image_url']), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.grey[200], child: const Icon(Icons.broken_image))))), 
+            // Gambar fixed height, tidak bergantung lebar layar
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+              child: SizedBox(
+                height: 140,
+                width: double.infinity,
+                child: Image.network(
+                  _fixImageUrl(p['image_url'], placeholderName: p['name'] ?? 'Produk'),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: Colors.grey[200],
+                    child: const Icon(Icons.broken_image),
+                  ),
+                ),
+              ),
+            ),
             Padding(
-              padding: const EdgeInsets.all(10.0), 
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start, 
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(p['name'] ?? '', style: TextStyle(color: onSurface, fontSize: 13, fontWeight: FontWeight.bold), maxLines: 2, overflow: TextOverflow.ellipsis), 
-                  const SizedBox(height: 4), 
-                  Text(p['price']?.toString() ?? '', style: TextStyle(color: goldColor, fontWeight: FontWeight.bold, fontSize: 14)),
-                  const SizedBox(height: 8),
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: isAvailable ? Colors.green.withOpacity(0.1) : Colors.red.withOpacity(0.1), borderRadius: BorderRadius.circular(4)), child: Text(isAvailable ? 'Tersedia' : 'Habis', style: TextStyle(color: isAvailable ? Colors.green : Colors.red, fontSize: 10, fontWeight: FontWeight.bold)))
+                  Text(
+                    p['name'] ?? '',
+                    style: TextStyle(color: onSurface, fontSize: 13, fontWeight: FontWeight.bold),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _formatCurrency(p['price']),
+                    style: TextStyle(color: goldColor, fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isAvailable ? Colors.green.withOpacity(0.1) : Colors.red.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      isAvailable ? 'Tersedia' : 'Habis',
+                      style: TextStyle(
+                        color: isAvailable ? Colors.green : Colors.red,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  )
                 ]
               )
             )
@@ -659,20 +912,34 @@ class _HomeScreenState extends State<HomeScreen> {
     return GestureDetector(
       onTap: () => _showProductDetail(p),
       child: Container(
-        width: 150, 
+        width: 140, 
         margin: const EdgeInsets.only(right: 12), 
         decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(10), boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)]), 
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start, 
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            AspectRatio(aspectRatio: 1, child: ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(10)), child: Image.network(_fixImageUrl(p['image_url']), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.grey[200], child: const Icon(Icons.broken_image))))),
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+              child: SizedBox(
+                height: 130,
+                width: double.infinity,
+                child: Image.network(
+                  _fixImageUrl(p['image_url'], placeholderName: p['name'] ?? 'Produk'),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(color: Colors.grey[200], child: const Icon(Icons.broken_image)),
+                ),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.all(8.0), 
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start, 
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(p['name'] ?? '', style: TextStyle(color: onSurface, fontSize: 12, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis), 
-                  Text(p['price']?.toString() ?? '', style: TextStyle(color: goldColor, fontWeight: FontWeight.bold, fontSize: 12)),
+                  Text(p['name'] ?? '', style: TextStyle(color: onSurface, fontSize: 12, fontWeight: FontWeight.bold), maxLines: 2, overflow: TextOverflow.ellipsis), 
+                  const SizedBox(height: 2),
+                  Text(_formatCurrency(p['price']), style: TextStyle(color: goldColor, fontWeight: FontWeight.bold, fontSize: 12)),
                   const SizedBox(height: 4),
                   Text(isAvailable ? 'Tersedia' : 'Habis', style: TextStyle(color: isAvailable ? Colors.green : Colors.red, fontSize: 9, fontWeight: FontWeight.bold))
                 ]
